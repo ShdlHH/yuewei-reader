@@ -221,6 +221,8 @@ public class MainWindow {
 
     public void backToShelf() {
         show("shelf");
+        // 先吸收远端新增/删除，再推本地，避免只推不拉导致书架变化要等下一次轮询
+        pullRemoteQuietly(true);
         pushQuietly();
     }
 

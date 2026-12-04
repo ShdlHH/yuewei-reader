@@ -57,6 +57,9 @@ public class SyncService {
     private final OnlineBookService onlineBookService;
     private final ObjectMapper json = new ObjectMapper();
 
+    /** 进度文件上次拉取时的 lastModified，用于增量拉取：mtime 未变则跳过下载。 */
+    private final Map<String, Long> lastProgressModified = new HashMap<>();
+
     public SyncService(SettingsService settings, BookDao bookDao, ChapterDao chapterDao,
                        ProgressDao progressDao, BookSourceDao sourceDao,
                        OnlineBookService onlineBookService) {
@@ -127,12 +130,19 @@ public class SyncService {
     private int pullProgress(WebDavClient dav) throws IOException {
         List<WebDavClient.RemoteFile> files = dav.list("bookProgress");
         ProgressIndex index = bookIndex();
+        Set<String> present = new HashSet<>();
         int applied = 0;
         for (WebDavClient.RemoteFile file : files) {
             if (!file.name().endsWith(".json")) {
                 continue;
             }
+            present.add(file.path());
+            Long seen = lastProgressModified.get(file.path());
+            if (file.lastModified() > 0 && seen != null && seen == file.lastModified()) {
+                continue;
+            }
             byte[] data = dav.get(file.path());
+            lastProgressModified.put(file.path(), file.lastModified());
             if (data == null) {
                 continue;
             }
@@ -154,6 +164,7 @@ public class SyncService {
                 applied++;
             }
         }
+        lastProgressModified.keySet().retainAll(present);
         return applied;
     }
 
