@@ -50,6 +50,11 @@ public class MainWindow {
 
     private boolean switching;
     private boolean checkingUpdates;
+    /** 上传门：进度去重与切章合并窗口。 */
+    private final com.yuewei.reader.application.ProgressSyncGate syncGate =
+            new com.yuewei.reader.application.ProgressSyncGate();
+    /** 正在上传（单本或整包）：抑制并发触发。 */
+    private boolean autoSyncing;
 
     public MainWindow(AppContext ctx, Stage stage) {
         this.ctx = ctx;
@@ -120,6 +125,8 @@ public class MainWindow {
         if (view == null) {
             return;
         }
+        // 离开阅读页：停止空闲同步计时，避免在其它页面误触发
+        readerView.stopIdleSync();
         content.getChildren().setAll(view.node());
         switching = true;
         navButtons.forEach((k, button) -> button.setSelected(k.equals(key)));
@@ -241,8 +248,10 @@ public class MainWindow {
             return;
         }
         status("正在同步…");
+        autoSyncing = true;
         Ui.async("sync-now", () -> ctx.syncService.syncNow().message(),
                 message -> {
+                    autoSyncing = false;
                     refreshShelf();
                     settingsView.refreshSyncHint();
                     refreshSyncCard();
@@ -253,6 +262,7 @@ public class MainWindow {
                     }
                 },
                 error -> {
+                    autoSyncing = false;
                     String message = ErrorKind.classify(error).message;
                     status("同步失败：" + message + "，点击侧栏同步卡可重试");
                     if (verbose) {
@@ -261,16 +271,62 @@ public class MainWindow {
                 });
     }
 
-    /** 切章或退出阅读时顺带上传这本书的进度，失败不打扰阅读。 */
+    /** 切章上传：经上传门去重与 30 秒合并，失败不打扰阅读。 */
     public void syncBookProgress(Book book) {
-        if (!ctx.syncService.configured() || book == null) {
+        ReadingProgress progress = readyToSync(book);
+        if (progress == null) {
             return;
         }
-        Ui.async("sync-book", () -> {
-            ctx.syncService.pushBookProgress(book);
+        long now = System.currentTimeMillis();
+        if (!syncGate.allowChapterPush(book.id, progress.chapterIndex,
+                progress.charOffset, progress.updatedAt, now)) {
+            return;
+        }
+        pushProgressQuietly(book, progress, false);
+    }
+
+    /** 阅读页空闲 3 分钟后触发：只去重，不受切章合并窗口限制。 */
+    public void syncIdleProgress(Book book) {
+        flushReader();
+        ReadingProgress progress = readyToSync(book);
+        if (progress == null) {
+            return;
+        }
+        if (!syncGate.needsIdlePush(book.id, progress.chapterIndex,
+                progress.charOffset, progress.updatedAt)) {
+            return;
+        }
+        pushProgressQuietly(book, progress, true);
+    }
+
+    /** 同步前置检查：已配置、未在同步、有进度。 */
+    private ReadingProgress readyToSync(Book book) {
+        if (!ctx.syncService.configured() || book == null || autoSyncing) {
             return null;
-        }, value -> {
-        }, error -> status("进度上传失败：" + Ui.message(error)));
+        }
+        return ctx.bookService.progress(book.id);
+    }
+
+    /** 单本进度上传：成功才记账；失败只提示状态栏，交给下次空闲或切章重试。 */
+    private void pushProgressQuietly(Book book, ReadingProgress progress, boolean idle) {
+        autoSyncing = true;
+        Ui.async("sync-book", () -> ctx.syncService.pushBookProgress(book),
+                written -> {
+                    autoSyncing = false;
+                    if (Boolean.TRUE.equals(written)) {
+                        syncGate.markPushed(book.id, progress.chapterIndex, progress.charOffset,
+                                progress.updatedAt, System.currentTimeMillis());
+                        if (idle) {
+                            status("已自动同步《" + book.title + "》");
+                        }
+                    }
+                },
+                error -> {
+                    autoSyncing = false;
+                    status(idle
+                            ? "自动同步失败，稍后重试"
+                            : "进度上传失败：" + Ui.message(error));
+                });
     }
 
     /** 关闭窗口前把当前阅读位置落库，再进行退出同步。 */
@@ -282,9 +338,16 @@ public class MainWindow {
         if (!ctx.syncService.configured()) {
             return;
         }
+        autoSyncing = true;
         Ui.async("sync-push", () -> ctx.syncService.pushAll(),
-                result -> status(result.message()),
-                error -> status("同步上传失败：" + Ui.message(error)));
+                result -> {
+                    autoSyncing = false;
+                    status(result.message());
+                },
+                error -> {
+                    autoSyncing = false;
+                    status("同步上传失败：" + Ui.message(error));
+                });
     }
 
     private VBox buildSidebar() {

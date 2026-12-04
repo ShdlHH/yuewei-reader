@@ -225,16 +225,18 @@ public class SyncService {
         return new Result(false, pushed, 0, message);
     }
 
-    /** 只看一本书的进度，切章时调用，避免整库遍历。 */
-    public synchronized void pushBookProgress(Book book) throws IOException {
+    /** 只看一本书的进度，切章或空闲同步时调用，避免整库遍历。返回是否真的写入远端。 */
+    public synchronized boolean pushBookProgress(Book book) throws IOException {
         if (!configured() || book == null) {
-            return;
+            return false;
         }
         WebDavClient dav = client();
         dav.ensureDir();
-        if (pushBookProgress(dav, book, buildPushContext())) {
+        boolean written = pushBookProgress(dav, book, buildPushContext());
+        if (written) {
             settings.saveSyncResult("已上传《" + book.title + "》进度");
         }
+        return written;
     }
 
     private boolean pushBookProgress(WebDavClient dav, Book book, PushContext ctx) throws IOException {

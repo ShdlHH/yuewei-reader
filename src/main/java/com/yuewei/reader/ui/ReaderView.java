@@ -127,6 +127,8 @@ public class ReaderView implements AppView {
     private boolean immersive;
     private boolean tocVisibleBeforeImmersive;
     private final PauseTransition immersiveTimer = new PauseTransition(Duration.seconds(3));
+    /** 阅读页空闲同步：3 分钟无操作后同步一次当前书进度。 */
+    private final PauseTransition idleSyncTimer = new PauseTransition(Duration.minutes(3));
 
     public ReaderView(AppContext ctx, MainWindow window) {
         this.ctx = ctx;
@@ -288,6 +290,7 @@ public class ReaderView implements AppView {
             if (event.getDeltaY() == 0 || event.isShortcutDown()) {
                 return;
             }
+            touchIdle();
             smoothScroll(event.getDeltaY());
             event.consume();
         });
@@ -321,11 +324,19 @@ public class ReaderView implements AppView {
             if (immersive && event.getSceneY() <= 60) {
                 revealControls();
             }
+            touchIdle();
         });
+        root.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> touchIdle());
         immersiveTimer.setOnFinished(event -> {
             if (immersive) {
                 toolbar.setVisible(false);
                 toolbar.setManaged(false);
+            }
+        });
+        // 空闲同步：计时结束只触发一次，用户再次操作才重新计时
+        idleSyncTimer.setOnFinished(event -> {
+            if (book != null && !loading) {
+                window.syncIdleProgress(book);
             }
         });
         root.setTop(toolbar);
@@ -336,6 +347,7 @@ public class ReaderView implements AppView {
     public void open(Book book, int chapterIndex, int charOffset) {
         saveIfDirty();
         saveTimer.stop();
+        idleSyncTimer.stop();
         this.book = book;
         this.chapters = ctx.bookService.chapters(book.id);
         this.index = -1;
@@ -657,6 +669,7 @@ public class ReaderView implements AppView {
             event.consume();
             return;
         }
+        touchIdle();
         String action = Keymap.actionOf(keymap, event);
         if (action != null) {
             switch (action) {
@@ -884,9 +897,24 @@ public class ReaderView implements AppView {
             flow.setTranslateY(0);
         }
         updatePercent();
+        touchIdle();
         if (!loading && book != null && progressDirty) {
             saveTimer.playFromStart();
         }
+    }
+
+    /** 重启空闲同步计时：只有阅读相关操作才算活动，未配置同步时不启动。 */
+    private void touchIdle() {
+        if (book == null || !ctx.syncService.configured()) {
+            idleSyncTimer.stop();
+            return;
+        }
+        idleSyncTimer.playFromStart();
+    }
+
+    /** 离开阅读页时停止空闲计时，避免后台误触发同步。 */
+    public void stopIdleSync() {
+        idleSyncTimer.stop();
     }
 
     /** 翻页动画：新页淡入并沿阅读方向轻移 18px，缓出收住，避免整页滚动带来的跳动感。 */
