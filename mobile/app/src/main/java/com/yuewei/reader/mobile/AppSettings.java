@@ -9,12 +9,15 @@ public class AppSettings {
     private static final String FILE = "yuewei-settings";
     /** 视觉升级：旧默认 18sp/1.6 一次性迁移到 16sp/2.1，用户自调过的值不动。 */
     private static final String MIGRATED_VISUAL = "reader.visual.migrated";
+    /** 密度升级：把未调整过的 16sp/2.1 再迁到 16sp/1.85，首屏多 3–4 行。 */
+    private static final String MIGRATED_DENSITY = "reader.density.migrated";
 
     private final SharedPreferences prefs;
 
     public AppSettings(Context context) {
         prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
         migrateVisualDefaults();
+        migrateDensityDefaults();
     }
 
     private void migrateVisualDefaults() {
@@ -26,6 +29,23 @@ public class AppSettings {
         SharedPreferences.Editor editor = prefs.edit().putBoolean(MIGRATED_VISUAL, true);
         if (size == 18 && Math.abs(spacing - 1.6f) < 0.01f) {
             editor.putInt("reader.fontSize", 16).putFloat("reader.lineSpacing", 2.1f);
+        }
+        editor.apply();
+    }
+
+    /**
+     * 只迁移「没动过排版」的老用户：仍是 16sp/2.1 时把行距降到 1.85。
+     * 用户自己调过的行距保持不动。
+     */
+    private void migrateDensityDefaults() {
+        if (prefs.getBoolean(MIGRATED_DENSITY, false)) {
+            return;
+        }
+        int size = prefs.getInt("reader.fontSize", 16);
+        float spacing = prefs.getFloat("reader.lineSpacing", 2.1f);
+        SharedPreferences.Editor editor = prefs.edit().putBoolean(MIGRATED_DENSITY, true);
+        if (size == 16 && Math.abs(spacing - 2.1f) < 0.01f) {
+            editor.putFloat("reader.lineSpacing", 1.85f);
         }
         editor.apply();
     }
@@ -66,7 +86,7 @@ public class AppSettings {
     }
 
     public float lineSpacing() {
-        return Math.max(1.2f, Math.min(3.0f, prefs.getFloat("reader.lineSpacing", 2.1f)));
+        return Math.max(1.2f, Math.min(3.0f, prefs.getFloat("reader.lineSpacing", 1.85f)));
     }
 
     public String fontKey() {

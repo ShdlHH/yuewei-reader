@@ -76,9 +76,9 @@ public class PageView extends View {
 
     public PageView(Context context) {
         super(context);
-        paddingX = dp(24);
-        // 系统栏隐藏后正文直接贴屏幕边缘，上下各留 8dp 呼吸空间（收窄后首屏多一行）
-        paddingY = dp(8);
+        paddingX = dp(20);
+        // 系统栏隐藏后正文直接贴屏幕边缘，上下各留 6dp 呼吸空间（收窄后首屏多 3–4 行）
+        paddingY = dp(6);
         paint.setColor(Color.parseColor("#2F2A24"));
         paint.setTextSize(sp(18));
         // 正文使用衬线字体，接近桌面端的宋体排版
