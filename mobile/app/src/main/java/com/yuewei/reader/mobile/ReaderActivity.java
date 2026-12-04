@@ -123,7 +123,7 @@ public class ReaderActivity extends Activity {
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(14), dp(10), dp(14), dp(9));
+        topBar.setPadding(dp(14), dp(6), dp(14), dp(5));
         topBar.setBackground(chromeBackground(false));
         topBar.setTag("bar");
 
@@ -150,7 +150,7 @@ public class ReaderActivity extends Activity {
         titleChapter.setTextColor(palette.muted);
         titleChapter.setSingleLine(true);
         titleChapter.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        titleChapter.setPadding(0, dp(2), 0, 0);
+        titleChapter.setPadding(0, dp(1), 0, 0);
         titleStack.addView(titleChapter);
 
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
@@ -173,7 +173,7 @@ public class ReaderActivity extends Activity {
         footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setGravity(Gravity.CENTER_VERTICAL);
-        footer.setPadding(dp(24), dp(7), dp(24), dp(6));
+        footer.setPadding(dp(24), dp(4), dp(24), dp(4));
         footer.setBackgroundColor(palette.bg);
 
         footerChapter = new TextView(this);
@@ -478,7 +478,7 @@ public class ReaderActivity extends Activity {
         }
         if (topBar != null) {
             // 始终预留状态栏高度，避免呼出/收起时工具栏高度变化造成抖动
-            topBar.setPadding(dp(14), dp(10) + statusTop, dp(14), dp(9));
+            topBar.setPadding(dp(14), dp(6) + statusTop, dp(14), dp(5));
         }
     }
 

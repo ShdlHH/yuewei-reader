@@ -120,26 +120,68 @@ public class MainActivity extends Activity {
 
         syncStatus.setOnClickListener(v -> manualSync());
 
+        TextView addButton = Ui.circleButton(this, palette, "＋");
+        addButton.setTextColor(0xFFFFFFFF);
+        addButton.setBackground(Ui.ripple(this,
+                Ui.round(this, palette.accent, Ui.TOUCH_MIN / 2), 0x33FFFFFF));
+        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(
+                dp(Ui.TOUCH_MIN), dp(Ui.TOUCH_MIN));
+        addParams.setMargins(0, 0, dp(6), 0);
+        addButton.setOnClickListener(v -> showAddSheet());
+        header.addView(addButton, addParams);
+
         TextView settingsButton = Ui.circleButton(this, palette, "⚙");
         settingsButton.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         header.addView(settingsButton);
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setPadding(dp(Ui.SPACE_PAGE), dp(2), dp(Ui.SPACE_PAGE), dp(8));
-        root.addView(actions);
+        // 主入口：搜索条（点击进搜索页，右侧「书源」直达书源管理）
+        LinearLayout searchBar = new LinearLayout(this);
+        searchBar.setOrientation(LinearLayout.HORIZONTAL);
+        searchBar.setGravity(Gravity.CENTER_VERTICAL);
+        searchBar.setPadding(dp(12), 0, dp(4), 0);
+        searchBar.setBackground(Ui.ripple(this,
+                Ui.roundStroke(this, palette.card, palette.line, Ui.RADIUS_INPUT), 0x14000000));
+        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH_MIN));
+        searchParams.setMargins(dp(Ui.SPACE_PAGE), dp(6), dp(Ui.SPACE_PAGE), dp(10));
+        root.addView(searchBar, searchParams);
 
-        TextView importButton = actionButton("导入 TXT", true, 1.35f);
-        importButton.setOnClickListener(v -> openTxt());
-        actions.addView(importButton);
+        TextView searchSeal = new TextView(this);
+        searchSeal.setText("搜");
+        searchSeal.setTextSize(9);
+        searchSeal.setTypeface(Ui.SERIF_BOLD);
+        searchSeal.setTextColor(palette.accent);
+        searchSeal.setGravity(Gravity.CENTER);
+        searchSeal.setBackground(Ui.roundStroke(this, palette.bg, palette.line, 4));
+        searchBar.addView(searchSeal, new LinearLayout.LayoutParams(dp(20), dp(20)));
 
-        TextView search = actionButton("搜索", false, 1f);
-        search.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
-        actions.addView(search);
+        TextView searchHint = new TextView(this);
+        searchHint.setText("搜索书名或作者");
+        searchHint.setTextSize(13);
+        searchHint.setTextColor(palette.muted);
+        searchHint.setSingleLine(true);
+        searchHint.setPadding(dp(8), 0, 0, 0);
+        searchBar.addView(searchHint, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView sources = actionButton("书源", false, 1f);
-        sources.setOnClickListener(v -> startActivity(new Intent(this, SourcesActivity.class)));
-        actions.addView(sources);
+        View searchSep = new View(this);
+        searchSep.setBackgroundColor(palette.line);
+        LinearLayout.LayoutParams sepParams = new LinearLayout.LayoutParams(dp(1), dp(16));
+        sepParams.setMargins(0, 0, dp(2), 0);
+        searchBar.addView(searchSep, sepParams);
+
+        TextView sourcesLink = new TextView(this);
+        sourcesLink.setText("书源");
+        sourcesLink.setTextSize(12.5f);
+        sourcesLink.setTypeface(Ui.SERIF_BOLD);
+        sourcesLink.setTextColor(palette.accent);
+        sourcesLink.setLetterSpacing(0.04f);
+        sourcesLink.setGravity(Gravity.CENTER);
+        sourcesLink.setPadding(dp(10), dp(12), dp(10), dp(12));
+        sourcesLink.setOnClickListener(v -> startActivity(new Intent(this, SourcesActivity.class)));
+        searchBar.addView(sourcesLink);
+
+        searchBar.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
 
         emptyState = new LinearLayout(this);
         emptyState.setOrientation(LinearLayout.VERTICAL);
@@ -205,16 +247,6 @@ public class MainActivity extends Activity {
         shelfScroll.addView(bookList);
         root.addView(shelfScroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-    }
-
-    private TextView actionButton(String text, boolean primary, float weight) {
-        TextView view = Ui.pill(this, text, primary, palette);
-        view.setTextSize(13);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, weight);
-        params.setMargins(dp(4), 0, dp(4), 0);
-        view.setLayoutParams(params);
-        return view;
     }
 
     private void refreshShelf() {
@@ -398,6 +430,48 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(this, ReaderActivity.class);
         intent.putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id);
         startActivity(intent);
+    }
+
+    /** 书架「＋」：把低频入口收进底部面板，保持首屏只有搜索一个主入口。 */
+    private void showAddSheet() {
+        final Dialog[] holder = new Dialog[1];
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(0, 0, 0, dp(8));
+        content.addView(Ui.grabber(this, palette));
+
+        TextView heading = new TextView(this);
+        heading.setText("添加");
+        heading.setTextSize(Ui.TEXT_BOOK);
+        heading.setTypeface(Ui.SERIF_BOLD);
+        heading.setTextColor(palette.ink);
+        heading.setPadding(dp(20), 0, dp(20), dp(6));
+        content.addView(heading);
+        content.addView(Ui.hairline(this, palette));
+
+        content.addView(Ui.actionRow(this, palette, "导入 TXT",
+                "选择本地 txt，自动识别编码并分章", false, () -> {
+                    if (holder[0] != null) {
+                        holder[0].dismiss();
+                    }
+                    openTxt();
+                }));
+        content.addView(Ui.actionRow(this, palette, "书源管理",
+                "导入 Legado 书源、校验与启停", false, () -> {
+                    if (holder[0] != null) {
+                        holder[0].dismiss();
+                    }
+                    startActivity(new Intent(this, SourcesActivity.class));
+                }));
+        content.addView(Ui.actionRow(this, palette, "取消", null, false, () -> {
+            if (holder[0] != null) {
+                holder[0].dismiss();
+            }
+        }));
+
+        Dialog dialog = Ui.sheet(this, palette, content, 0);
+        holder[0] = dialog;
+        dialog.show();
     }
 
     /** 长按书目：底部操作面板，替代系统 AlertDialog 列表。 */
