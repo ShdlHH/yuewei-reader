@@ -15,7 +15,10 @@ import android.widget.Toast;
 
 import com.yuewei.reader.domain.BookDetail;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** 在线搜索：从已导入书源搜索，选中后抓目录入架并打开阅读页。 */
 public class SearchActivity extends Activity {
@@ -32,6 +35,8 @@ public class SearchActivity extends Activity {
     private TextView progressNote;
     private List<OnlineService.Hit> lastHits;
     private boolean fetching;
+    /** 上次搜索的关键词，失败书源重试时复用。 */
+    private String lastQuery = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -162,31 +167,85 @@ public class SearchActivity extends Activity {
                     () -> startActivity(new Intent(this, SourcesActivity.class)));
             return;
         }
+        lastQuery = text;
+        runSearch(new ArrayList<>(sources.sources), text, false);
+    }
+
+    /** 执行搜索；merge=true 表示只重试上次失败的 书源，结果并入当前列表。 */
+    private void runSearch(List<SourceStore.Source> targets, String text, boolean merge) {
+        if (targets.isEmpty()) {
+            return;
+        }
         searchButton.setEnabled(false);
         searchButton.setText("搜索中");
         results.removeAllViews();
         progressBox.setVisibility(View.VISIBLE);
-        progressNote.setText("正在搜索 " + sources.sources.size() + " 个书源…");
+        progressNote.setText(merge
+                ? "正在重试 " + targets.size() + " 个失败书源…"
+                : "正在搜索 " + targets.size() + " 个书源…");
         new Thread(() -> {
             try {
-                List<OnlineService.Hit> hits = online.search(sources.sources, text);
+                List<OnlineService.Hit> hits = online.search(targets, text);
                 runOnUiThread(() -> {
                     searchButton.setEnabled(true);
                     searchButton.setText("搜索");
                     progressBox.setVisibility(View.GONE);
-                    lastHits = hits;
-                    showHits(hits);
+                    lastHits = merge ? mergeHits(lastHits, hits) : hits;
+                    showHits(lastHits);
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     searchButton.setEnabled(true);
                     searchButton.setText("搜索");
                     progressBox.setVisibility(View.GONE);
+                    if (merge && lastHits != null) {
+                        // 重试仍失败：保留已有结果，只提示原因
+                        Toast.makeText(this, "重试失败：" + e.getMessage(),
+                                Toast.LENGTH_LONG).show();
+                        showHits(lastHits);
+                        return;
+                    }
                     lastHits = null;
-                    showEmpty("搜索失败", e.getMessage(), "重试", this::doSearch);
+                    if (!online.failedSources.isEmpty()) {
+                        showEmpty("搜索失败", e.getMessage(), "重试失败书源", this::retryFailed);
+                    } else {
+                        showEmpty("搜索失败", e.getMessage(), "重试", this::doSearch);
+                    }
                 });
             }
         }, "yuewei-search").start();
+    }
+
+    /** 只重跑上次搜索失败的书源，并把新结果并入当前列表。 */
+    private void retryFailed() {
+        List<SourceStore.Source> failed = new ArrayList<>(online.failedSources);
+        if (failed.isEmpty() || lastQuery.isEmpty()) {
+            doSearch();
+            return;
+        }
+        runSearch(failed, lastQuery, true);
+    }
+
+    private List<OnlineService.Hit> mergeHits(List<OnlineService.Hit> base,
+                                             List<OnlineService.Hit> incoming) {
+        List<OnlineService.Hit> merged = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        if (base != null) {
+            for (OnlineService.Hit hit : base) {
+                merged.add(hit);
+                seen.add(hitKey(hit));
+            }
+        }
+        for (OnlineService.Hit hit : incoming) {
+            if (seen.add(hitKey(hit))) {
+                merged.add(hit);
+            }
+        }
+        return merged;
+    }
+
+    private static String hitKey(OnlineService.Hit hit) {
+        return hit.source.url + "|" + (hit.result.bookUrl == null ? "" : hit.result.bookUrl);
     }
 
     private void showHits(List<OnlineService.Hit> hits) {
@@ -261,6 +320,16 @@ public class SearchActivity extends Activity {
             dividerParams.setMargins(dp(39), 0, 0, 0);
             divider.setLayoutParams(dividerParams);
             results.addView(divider);
+        }
+        if (!online.failedSources.isEmpty()) {
+            TextView retry = Ui.pill(this,
+                    "重试失败书源（" + online.failedSources.size() + "）", false, palette);
+            LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            retryParams.setMargins(0, dp(14), 0, 0);
+            retry.setOnClickListener(v -> retryFailed());
+            results.addView(retry, retryParams);
         }
     }
 

@@ -35,10 +35,13 @@ public class OnlineService {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final Map<String, JsonNode> ruleCache = new HashMap<>();
+    /** 最近一次搜索失败的书源，供「重试失败书源」复用。 */
+    public final List<SourceStore.Source> failedSources = new ArrayList<>();
 
     public List<Hit> search(List<SourceStore.Source> sources, String keyword) throws IOException {
         List<Hit> hits = new ArrayList<>();
         StringBuilder errors = new StringBuilder();
+        failedSources.clear();
         for (SourceStore.Source source : sources) {
             if (!source.enabled) {
                 continue;
@@ -65,6 +68,7 @@ public class OnlineService {
                     hits.add(hit);
                 }
             } catch (Exception e) {
+                failedSources.add(source);
                 errors.append(source.name).append("：")
                         .append(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())
                         .append('\n');
@@ -100,6 +104,23 @@ public class OnlineService {
         }
         detail.chapters = chapters;
         return detail;
+    }
+
+    /** 只刷新目录：先取详情页拿目录地址，再解析章节列表；不写入书架。 */
+    public List<TocChapter> toc(SourceStore.Source source, String bookUrl) throws IOException {
+        JsonNode rules = rules(source);
+        Page bookPage = fetch(bookUrl);
+        Document bookDoc = RuleEngine.parseHtml(bookPage.body, bookPage.url);
+        BookDetail detail = RuleEngine.parseDetail(bookDoc, bookPage.url, rules, null);
+        String tocUrl = detail == null || detail.tocUrl == null || detail.tocUrl.isBlank()
+                ? bookUrl : detail.tocUrl;
+        Page tocPage = fetch(tocUrl);
+        Document tocDoc = RuleEngine.parseHtml(tocPage.body, tocPage.url);
+        List<TocChapter> chapters = RuleEngine.parseToc(tocDoc, tocPage.url, rules, null);
+        if (chapters.isEmpty()) {
+            throw new IOException("更新目录失败：未解析到章节");
+        }
+        return chapters;
     }
 
     public String content(SourceStore.Source source, String chapterUrl) throws IOException {

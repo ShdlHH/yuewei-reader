@@ -15,6 +15,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.yuewei.reader.domain.TocChapter;
+
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.List;
@@ -31,10 +33,17 @@ public class MainActivity extends Activity {
     private LinearLayout bookList;
     private LinearLayout heroHolder;
     private LinearLayout emptyState;
+    private TextView emptyTitle;
+    private TextView emptyText;
     private ScrollView shelfScroll;
     private TextView syncStatus;
     private TextView syncAction;
+    private TextView shelfSummary;
     private DownloadManager download;
+    private final OnlineService online = new OnlineService();
+    /** 书架筛选：范围与排序，均与桌面端同名选项一致。 */
+    private String filterScope = "全部";
+    private String filterSort = "最近阅读";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -61,6 +70,10 @@ public class MainActivity extends Activity {
         refreshShelf();
         updateSyncStatus();
         autoSync(5_000);
+        UpdateCheckService.runIfDue(this, (checked, updated) -> {
+            library.reload();
+            refreshShelf();
+        });
     }
 
     private void buildViews() {
@@ -183,6 +196,24 @@ public class MainActivity extends Activity {
 
         searchBar.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
 
+        // 书架工具行：左侧统计缓存占用，右侧「筛选」打开范围/排序面板
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.HORIZONTAL);
+        tools.setGravity(Gravity.CENTER_VERTICAL);
+        tools.setPadding(dp(Ui.SPACE_PAGE), 0, dp(Ui.SPACE_PAGE), dp(6));
+        root.addView(tools);
+
+        shelfSummary = new TextView(this);
+        shelfSummary.setTextSize(Ui.TEXT_META);
+        shelfSummary.setTextColor(palette.muted);
+        shelfSummary.setLetterSpacing(0.03f);
+        tools.addView(shelfSummary, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView filter = Ui.pillCompact(this, "筛选", false, palette);
+        filter.setOnClickListener(v -> showFilterSheet());
+        tools.addView(filter);
+
         emptyState = new LinearLayout(this);
         emptyState.setOrientation(LinearLayout.VERTICAL);
         emptyState.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -200,14 +231,14 @@ public class MainActivity extends Activity {
         emptySealParams.setMargins(0, 0, 0, dp(14));
         emptyState.addView(emptySeal, emptySealParams);
 
-        TextView emptyTitle = new TextView(this);
+        emptyTitle = new TextView(this);
         emptyTitle.setText("书架还是空的");
         emptyTitle.setTextSize(Ui.TEXT_BOOK);
         emptyTitle.setTypeface(Ui.SERIF_BOLD);
         emptyTitle.setTextColor(palette.ink);
         emptyState.addView(emptyTitle);
 
-        TextView emptyText = new TextView(this);
+        emptyText = new TextView(this);
         emptyText.setText("导入本地 TXT，或去搜索里找一本在线书。");
         emptyText.setTextSize(Ui.TEXT_HINT);
         emptyText.setTextColor(palette.muted);
@@ -251,14 +282,27 @@ public class MainActivity extends Activity {
 
     private void refreshShelf() {
         bookList.removeAllViews();
-        List<Library.Book> visible = SyncManager.sortedBooks(library);
+        List<Library.Book> visible = SyncManager.sortedBooks(library, filterScope, filterSort);
         boolean empty = visible.isEmpty();
         emptyState.setVisibility(empty ? View.VISIBLE : View.GONE);
         heroHolder.setVisibility(empty ? View.GONE : View.VISIBLE);
         shelfScroll.setVisibility(empty ? View.GONE : View.VISIBLE);
+        int active = 0;
+        for (Library.Book book : library.books) {
+            if (!book.deleted) {
+                active++;
+            }
+        }
+        if (emptyTitle != null && emptyText != null) {
+            emptyTitle.setText(active == 0 ? "书架还是空的" : "没有符合条件的书");
+            emptyText.setText(active == 0
+                    ? "导入本地 TXT，或去搜索里找一本在线书。"
+                    : "换个范围或排序看看。");
+        }
+        updateShelfSummary(visible.size());
         if (!empty) {
             heroHolder.removeAllViews();
-            heroHolder.addView(heroCard(visible.get(0)));
+            heroHolder.addView(heroCard(heroBook(visible)));
         }
         for (int i = 0; i < visible.size(); i++) {
             bookList.addView(bookRow(visible.get(i), i));
@@ -300,11 +344,12 @@ public class MainActivity extends Activity {
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
 
+        boolean hasUpdate = book.newChapters > 0;
         TextView eyebrow = new TextView(this);
-        eyebrow.setText("在读");
+        eyebrow.setText(hasUpdate ? "更新 " + book.newChapters + " 章" : "在读");
         eyebrow.setTextSize(10.5f);
         eyebrow.setLetterSpacing(0.12f);
-        eyebrow.setTextColor(palette.muted);
+        eyebrow.setTextColor(hasUpdate ? palette.accent : palette.muted);
         info.addView(eyebrow);
 
         TextView title = new TextView(this);
@@ -322,7 +367,9 @@ public class MainActivity extends Activity {
         String chapterName = book.chapterTitles.isEmpty() ? "无章节"
                 : book.chapterTitles.get(Math.min(book.chapterIndex, total - 1));
         TextView meta = new TextView(this);
-        meta.setText((book.author == null || book.author.isBlank() ? "未知" : book.author)
+        meta.setText(hasUpdate
+                ? "共 " + total + " 章 · 点击直接读最新章"
+                : (book.author == null || book.author.isBlank() ? "未知" : book.author)
                 + " · 第 " + chapter + " 章 " + chapterName);
         meta.setTextSize(Ui.TEXT_META);
         meta.setTextColor(palette.muted);
@@ -342,14 +389,20 @@ public class MainActivity extends Activity {
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView action = new TextView(this);
-        action.setText("继续阅读");
+        action.setText(hasUpdate ? "读最新章" : "继续阅读");
         action.setTextSize(10.5f);
         action.setLetterSpacing(0.06f);
         action.setTextColor(palette.accent);
         action.setPadding(dp(10), 0, 0, 0);
         card.addView(action);
 
-        card.setOnClickListener(v -> openBook(book));
+        card.setOnClickListener(v -> {
+            if (hasUpdate) {
+                readLatest(book);
+            } else {
+                openBook(book);
+            }
+        });
         return card;
     }
 
@@ -411,6 +464,20 @@ public class MainActivity extends Activity {
         infoParams.setMargins(dp(10), 0, dp(10), 0);
         row.addView(info, infoParams);
 
+        if (book.newChapters > 0) {
+            TextView badge = new TextView(this);
+            badge.setText("更新 " + book.newChapters + " 章");
+            badge.setTextSize(10);
+            badge.setTextColor(palette.accent);
+            badge.setPadding(dp(6), dp(2), dp(6), dp(2));
+            badge.setBackground(Ui.round(this, Ui.blend(palette.bg, palette.accent, 0.12f), 4));
+            LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            badgeParams.setMargins(0, 0, dp(6), 0);
+            row.addView(badge, badgeParams);
+        }
+
         TextView percent = new TextView(this);
         percent.setText(SyncManager.percentText(book));
         percent.setTextSize(10.5f);
@@ -430,6 +497,214 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(this, ReaderActivity.class);
         intent.putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id);
         startActivity(intent);
+    }
+
+    /** 从指定章节打开阅读页，「读最新章」用。 */
+    private void openBookAt(Library.Book book, int chapterIndex) {
+        Intent intent = new Intent(this, ReaderActivity.class);
+        intent.putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id);
+        intent.putExtra(ReaderActivity.EXTRA_CHAPTER_INDEX, chapterIndex);
+        startActivity(intent);
+    }
+
+    /** 继续阅读卡片优先展示有更新的书，和桌面端保持一致。 */
+    private Library.Book heroBook(List<Library.Book> books) {
+        Library.Book hero = books.get(0);
+        if (hero.lastReadAt <= 0 && hero.newChapters <= 0) {
+            for (Library.Book book : books) {
+                if (book.newChapters > 0) {
+                    return book;
+                }
+            }
+        }
+        return hero;
+    }
+
+    private void updateShelfSummary(int count) {
+        if (shelfSummary == null) {
+            return;
+        }
+        long cache = CacheManager.onlineCacheBytes(library);
+        String text = "共 " + count + " 本 · 缓存 " + humanSize(cache);
+        if (cache > settings.cacheLimitMb() * 1024L * 1024L) {
+            text += " · 已超上限，可在设置清理";
+        }
+        shelfSummary.setText(text);
+    }
+
+    /** 筛选面板：范围（全部/本地/在线）+ 排序（最近阅读/添加时间/书名）。 */
+    private void showFilterSheet() {
+        final Dialog[] holder = new Dialog[1];
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(0, 0, 0, dp(8));
+        content.addView(Ui.grabber(this, palette));
+
+        TextView heading = new TextView(this);
+        heading.setText("筛选");
+        heading.setTextSize(Ui.TEXT_BOOK);
+        heading.setTypeface(Ui.SERIF_BOLD);
+        heading.setTextColor(palette.ink);
+        heading.setPadding(dp(20), 0, dp(20), dp(2));
+        content.addView(heading);
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(8), dp(20), dp(4));
+        content.addView(body);
+
+        body.addView(Ui.caption(this, palette, "范围"));
+        body.addView(Ui.segmented(this, palette,
+                new String[]{"全部", "本地", "在线"},
+                new String[]{"全部", "本地", "在线"}, filterScope, key -> {
+                    filterScope = key;
+                    refreshShelf();
+                }));
+
+        LinearLayout.LayoutParams sortParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sortParams.setMargins(0, dp(12), 0, 0);
+        body.addView(Ui.caption(this, palette, "排序"), sortParams);
+        body.addView(Ui.segmented(this, palette,
+                new String[]{"最近阅读", "添加时间", "书名"},
+                new String[]{"最近阅读", "添加时间", "书名"}, filterSort, key -> {
+                    filterSort = key;
+                    refreshShelf();
+                }));
+
+        content.addView(Ui.hairline(this, palette));
+        content.addView(Ui.actionRow(this, palette, "完成", null, false, () -> {
+            if (holder[0] != null) {
+                holder[0].dismiss();
+            }
+        }));
+
+        Dialog dialog = Ui.sheet(this, palette, content, 0);
+        holder[0] = dialog;
+        dialog.show();
+    }
+
+    /** 读最新章：先刷新目录，再打开最后一章；无更新时提示已是最新。 */
+    private void readLatest(Library.Book book) {
+        if (!"ONLINE".equals(book.sourceType)) {
+            openBook(book);
+            return;
+        }
+        SourceStore.Source source = new SourceStore(this).find(book.sourceUrl);
+        if (source == null) {
+            Toast.makeText(this, "所属书源已删除，无法更新目录", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "正在检查《" + book.title + "》目录…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                List<TocChapter> chapters = online.toc(source, book.bookUrl);
+                int added = library.appendToc(book, chapters, false);
+                library.markUpdate(book, 0);
+                library.save();
+                runOnUiThread(() -> {
+                    library.reload();
+                    Library.Book latest = library.find(book.id);
+                    if (latest == null || latest.deleted || latest.chapterTitles.isEmpty()) {
+                        Toast.makeText(this, "这本书暂时没有可读章节", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    refreshShelf();
+                    openBookAt(latest, latest.chapterTitles.size() - 1);
+                    Toast.makeText(this, added > 0
+                                    ? "已更新目录，新增 " + added + " 章"
+                                    : "已是最新，共 " + latest.chapterTitles.size() + " 章",
+                            Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        "更新失败：" + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }, "yuewei-read-latest").start();
+    }
+
+    /** 更新目录：只追加新章节，不动已有进度与正文缓存。 */
+    private void updateToc(Library.Book book) {
+        SourceStore.Source source = new SourceStore(this).find(book.sourceUrl);
+        if (source == null) {
+            Toast.makeText(this, "所属书源已删除，无法更新目录", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "正在更新目录…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                List<TocChapter> chapters = online.toc(source, book.bookUrl);
+                int added = library.appendToc(book, chapters, true);
+                runOnUiThread(() -> {
+                    library.reload();
+                    refreshShelf();
+                    Toast.makeText(this, added > 0
+                            ? "更新完成，新增 " + added + " 章" : "目录已是最新",
+                            Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        "更新目录失败：" + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }, "yuewei-update-toc").start();
+    }
+
+    /** 书籍信息：作者、来源、章节数、缓存占用与时间。 */
+    private void showBookInfo(Library.Book book) {
+        long cache = CacheManager.bookCacheBytes(library, book);
+        String sourceName = Ui.clean(book.sourceName);
+        String source = "ONLINE".equals(book.sourceType)
+                ? (sourceName.isEmpty() ? "在线书源" : sourceName) : "本地 TXT";
+        StringBuilder text = new StringBuilder();
+        text.append("作者：").append(book.author == null || book.author.isBlank() ? "未知" : book.author)
+                .append("\n来源：").append(source)
+                .append("\n章节：").append(book.chapterTitles.size()).append(" 章")
+                .append("\n缓存：").append(humanSize(cache))
+                .append("\n加入时间：").append(timeText(book.addedAt));
+        if (book.lastReadAt > 0) {
+            text.append("\n最后阅读：").append(timeText(book.lastReadAt));
+        }
+        if (book.newChapters > 0) {
+            text.append("\n更新：").append(book.newChapters).append(" 章未读");
+        }
+        Ui.dialog(this, settings.theme())
+                .setTitle("书籍信息")
+                .setMessage(text.toString())
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    /** 清除本书正文缓存：在线书下次阅读时按需重新抓取。 */
+    private void confirmClearCache(Library.Book book) {
+        Ui.dialog(this, settings.theme())
+                .setTitle("清除缓存")
+                .setMessage("将删除《" + book.title + "》已缓存的章节正文，在线书需要联网重新获取。继续吗？")
+                .setPositiveButton("清除", (dialog, which) -> {
+                    library.clearChapterCache(book);
+                    refreshShelf();
+                    Toast.makeText(this, "已清除《" + book.title + "》的缓存",
+                            Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static String humanSize(long bytes) {
+        if (bytes >= 1024L * 1024L) {
+            return String.format(java.util.Locale.CHINA, "%.1f MB", bytes / (1024.0 * 1024.0));
+        }
+        if (bytes >= 1024) {
+            return String.format(java.util.Locale.CHINA, "%.0f KB", bytes / 1024.0);
+        }
+        return bytes + " B";
+    }
+
+    private static String timeText(long millis) {
+        if (millis <= 0) {
+            return "未知";
+        }
+        return new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",
+                java.util.Locale.CHINA).format(new java.util.Date(millis));
     }
 
     /** 书架「＋」：把低频入口收进底部面板，保持首屏只有搜索一个主入口。 */
@@ -504,6 +779,14 @@ public class MainActivity extends Activity {
 
         boolean online = "ONLINE".equals(book.sourceType);
         if (online) {
+            content.addView(Ui.actionRow(this, palette, "读最新章",
+                    "刷新目录后直接打开最后一章", false,
+                    () -> {
+                        if (holder[0] != null) {
+                            holder[0].dismiss();
+                        }
+                        readLatest(book);
+                    }));
             content.addView(Ui.actionRow(this, palette, "下载整本",
                     "抓取全部章节到本机，可随时继续补齐", false,
                     () -> {
@@ -511,6 +794,32 @@ public class MainActivity extends Activity {
                             holder[0].dismiss();
                         }
                         downloadBook(book);
+                    }));
+            content.addView(Ui.actionRow(this, palette, "更新目录",
+                    "只追加新章节，不影响当前进度", false,
+                    () -> {
+                        if (holder[0] != null) {
+                            holder[0].dismiss();
+                        }
+                        updateToc(book);
+                    }));
+        }
+        content.addView(Ui.actionRow(this, palette, "书籍信息",
+                "作者、来源、章节数与缓存占用", false,
+                () -> {
+                    if (holder[0] != null) {
+                        holder[0].dismiss();
+                    }
+                    showBookInfo(book);
+                }));
+        if (online) {
+            content.addView(Ui.actionRow(this, palette, "清除缓存",
+                    "删除已缓存正文，下次阅读需联网", false,
+                    () -> {
+                        if (holder[0] != null) {
+                            holder[0].dismiss();
+                        }
+                        confirmClearCache(book);
                     }));
         }
         content.addView(Ui.actionRow(this, palette, "移出书架",

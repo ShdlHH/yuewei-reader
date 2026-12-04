@@ -21,6 +21,23 @@ final class CacheManager {
         }
     }
 
+    /** 单本书的正文缓存占用，供「书籍信息」显示。 */
+    static long bookCacheBytes(Library library, Library.Book book) {
+        synchronized (library) {
+            long total = 0;
+            File[] files = library.bookDir(book.id).listFiles();
+            if (files == null) {
+                return 0;
+            }
+            for (File file : files) {
+                if (file.isFile()) {
+                    total += file.length();
+                }
+            }
+            return total;
+        }
+    }
+
     /** 清理在线书缓存，返回删除的文件数。 */
     static int clearOnlineCache(Library library) {
         synchronized (library) {

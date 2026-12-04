@@ -189,10 +189,10 @@ public class LibraryTest {
         book.author = "作者";
         book.addedAt = 1;
         library.books.add(book);
-        assertEquals(1, SyncManager.sortedBooks(library).size());
+        assertEquals(1, SyncManager.sortedBooks(library, "全部", "最近阅读").size());
 
         library.markDeleted(book);
-        assertTrue(SyncManager.sortedBooks(library).isEmpty());
+        assertTrue(SyncManager.sortedBooks(library, "全部", "最近阅读").isEmpty());
         assertFalse(library.books.isEmpty());
     }
 

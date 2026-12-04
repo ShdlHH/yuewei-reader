@@ -726,16 +726,31 @@ public final class SyncManager {
         }
     }
 
-    static List<Library.Book> sortedBooks(Library library) {
+    /** 书架列表：按范围过滤后排序，选项与桌面端一致。 */
+    static List<Library.Book> sortedBooks(Library library, String scope, String sortKey) {
         List<Library.Book> books = new ArrayList<>();
         for (Library.Book book : library.books) {
-            if (!book.deleted) {
-                books.add(book);
+            if (book.deleted) {
+                continue;
             }
+            if ("本地".equals(scope) && !"LOCAL".equals(book.sourceType)) {
+                continue;
+            }
+            if ("在线".equals(scope) && !"ONLINE".equals(book.sourceType)) {
+                continue;
+            }
+            books.add(book);
         }
-        books.sort((a, b) -> Long.compare(
-                b.lastReadAt > 0 ? b.lastReadAt : b.addedAt,
-                a.lastReadAt > 0 ? a.lastReadAt : a.addedAt));
+        if ("书名".equals(sortKey)) {
+            books.sort((a, b) -> String.valueOf(a.title)
+                    .compareToIgnoreCase(String.valueOf(b.title)));
+        } else if ("添加时间".equals(sortKey)) {
+            books.sort((a, b) -> Long.compare(b.addedAt, a.addedAt));
+        } else {
+            books.sort((a, b) -> Long.compare(
+                    b.lastReadAt > 0 ? b.lastReadAt : b.addedAt,
+                    a.lastReadAt > 0 ? a.lastReadAt : a.addedAt));
+        }
         return books;
     }
 

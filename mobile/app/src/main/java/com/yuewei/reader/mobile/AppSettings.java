@@ -170,6 +170,31 @@ public class AppSettings {
         prefs.edit().putBoolean("sync.auto", enabled).apply();
     }
 
+    /** 追更提醒：启动与间隔到期时静默检查在线书目录，默认开启。 */
+    public boolean updateCheckEnabled() {
+        return prefs.getBoolean("update.enabled", true);
+    }
+
+    /** 检查间隔（分钟），0 表示只在书架手动更新。 */
+    public int updateCheckIntervalMin() {
+        return Math.max(0, Math.min(1440, prefs.getInt("update.intervalMin", 60)));
+    }
+
+    public void saveUpdateCheck(boolean enabled, int intervalMin) {
+        prefs.edit()
+                .putBoolean("update.enabled", enabled)
+                .putInt("update.intervalMin", Math.max(0, Math.min(1440, intervalMin)))
+                .apply();
+    }
+
+    public long lastUpdateCheckAt() {
+        return prefs.getLong("update.lastAt", 0);
+    }
+
+    public void markUpdateCheckAt() {
+        prefs.edit().putLong("update.lastAt", System.currentTimeMillis()).apply();
+    }
+
     public long lastSyncAt() {
         return prefs.getLong("sync.lastAt", 0);
     }

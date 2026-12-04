@@ -48,6 +48,8 @@ public class SettingsActivity extends Activity {
     private final CheckBox[] punctBoxes = new CheckBox[6];
     private boolean punctReady;
     private EditText cacheLimit;
+    private CheckBox updateCheck;
+    private EditText updateInterval;
     private TextView cacheUsage;
     private Ui.ProgressLine cacheLine;
     private Library cacheLibrary;
@@ -83,6 +85,7 @@ public class SettingsActivity extends Activity {
                 version, this::finish));
 
         buildSyncCard(content);
+        buildUpdateCard(content);
         buildReaderCard(content);
         buildPunctCard(content);
         buildCacheCard(content);
@@ -98,7 +101,8 @@ public class SettingsActivity extends Activity {
 
         syncEnabled = Ui.check(this, palette, "启用 WebDAV 同步", settings.syncEnabled());
         card.addView(syncEnabled);
-        autoSync = Ui.check(this, palette, "自动同步（打开应用、退出阅读时）", settings.autoSync());
+        autoSync = Ui.check(this, palette, "自动同步（打开应用、阅读页空闲、退出阅读时）",
+                settings.autoSync());
         card.addView(autoSync);
 
         syncUrl = input(card, "WebDAV 地址", settings.syncUrl(),
@@ -153,6 +157,26 @@ public class SettingsActivity extends Activity {
             syncHint.setText(SyncManager.lastSyncText(SettingsActivity.this));
             Toast.makeText(this, message, Toast.LENGTH_LONG).show();
         });
+    }
+
+    /** 追更提醒：按间隔静默抓在线书目录，新增章节在书架显示「更新 N 章」。 */
+    private void buildUpdateCard(LinearLayout parent) {
+        LinearLayout card = Ui.card(this, palette);
+        card.addView(Ui.section(this, palette, "追更提醒"));
+
+        updateCheck = Ui.check(this, palette, "启动时检查在线书目录更新", settings.updateCheckEnabled());
+        card.addView(updateCheck);
+
+        updateInterval = input(card, "检查间隔（分钟，0 表示只在书架手动更新）",
+                String.valueOf(settings.updateCheckIntervalMin()), InputType.TYPE_CLASS_NUMBER);
+
+        TextView hint = new TextView(this);
+        hint.setText("只请求目录页，不下载正文；新增章节会在书架标记，点「读最新章」直接开始。");
+        hint.setTextSize(Ui.TEXT_HINT);
+        hint.setTextColor(palette.muted);
+        hint.setPadding(0, dp(8), 0, 0);
+        card.addView(hint);
+        addCard(parent, card);
     }
 
     private void buildReaderCard(LinearLayout parent) {
@@ -623,6 +647,13 @@ public class SettingsActivity extends Activity {
             limit = settings.cacheLimitMb();
         }
         settings.saveCacheLimit(limit);
+        int interval;
+        try {
+            interval = Integer.parseInt(updateInterval.getText().toString().trim());
+        } catch (NumberFormatException e) {
+            interval = settings.updateCheckIntervalMin();
+        }
+        settings.saveUpdateCheck(updateCheck.isChecked(), interval);
         refreshCacheUsage();
     }
 

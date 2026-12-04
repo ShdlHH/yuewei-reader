@@ -158,7 +158,7 @@ public class SyncManagerTest {
         SyncManager.run(library, sources, dav);
 
         assertTrue(book.deleted);
-        assertTrue(SyncManager.sortedBooks(library).isEmpty());
+        assertTrue(SyncManager.sortedBooks(library, "全部", "最近阅读").isEmpty());
         JSONObject item = itemByHash(
                 new JSONObject(dav.files.get("shelf.json")).getJSONArray("books"), "hash-remote-del");
         assertTrue(item.getBoolean("deleted"));
@@ -197,7 +197,7 @@ public class SyncManagerTest {
         SyncManager.run(library, sources, dav);
 
         assertFalse(book.deleted);
-        assertEquals(1, SyncManager.sortedBooks(library).size());
+        assertEquals(1, SyncManager.sortedBooks(library, "全部", "最近阅读").size());
     }
 
     @Test
@@ -216,7 +216,7 @@ public class SyncManagerTest {
         assertEquals(0, book.chapterIndex);
         assertEquals(0, book.percent);
         assertEquals(activatedAt, book.addedAt);
-        assertEquals(1, SyncManager.sortedBooks(library).size());
+        assertEquals(1, SyncManager.sortedBooks(library, "全部", "最近阅读").size());
     }
 
     @Test

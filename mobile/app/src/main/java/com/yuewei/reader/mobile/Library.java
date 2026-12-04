@@ -47,6 +47,10 @@ public class Library {
         public int chapterIndex;
         public int percent;
         public long progressAt;
+        /** 追更检查出的新增章节数，0 表示已是最新。 */
+        public int newChapters;
+        /** 上次检查目录的时间，用于按间隔静默检查。 */
+        public long tocCheckedAt;
 
         JSONObject toJson() throws JSONException {
             JSONObject node = new JSONObject();
@@ -65,6 +69,8 @@ public class Library {
             node.put("chapterIndex", chapterIndex);
             node.put("percent", percent);
             node.put("progressAt", progressAt);
+            node.put("newChapters", newChapters);
+            node.put("tocCheckedAt", tocCheckedAt);
             node.put("chapterTitles", new JSONArray(chapterTitles));
             node.put("chapterUrls", new JSONArray(chapterUrls));
             JSONArray lengths = new JSONArray();
@@ -92,6 +98,8 @@ public class Library {
             book.chapterIndex = node.optInt("chapterIndex");
             book.percent = node.optInt("percent");
             book.progressAt = node.optLong("progressAt");
+            book.newChapters = node.optInt("newChapters");
+            book.tocCheckedAt = node.optLong("tocCheckedAt");
             JSONArray titles = node.optJSONArray("chapterTitles");
             if (titles != null) {
                 for (int i = 0; i < titles.length(); i++) {
@@ -303,25 +311,51 @@ public class Library {
     private static Book newerState(Book a, Book b) {
         long ta = stateTime(a);
         long tb = stateTime(b);
+        Book chosen;
         if (ta != tb) {
-            return ta > tb ? a : b;
+            chosen = ta > tb ? a : b;
+        } else if (a.deleted != b.deleted) {
+            // 时间相同优先保留活跃记录，避免把刚复活的书又隐藏掉
+            chosen = a.deleted ? b : a;
+        } else {
+            chosen = a;
         }
-        // 时间相同优先保留活跃记录，避免把刚复活的书又隐藏掉
-        if (a.deleted != b.deleted) {
-            return a.deleted ? b : a;
+        Book other = chosen == a ? b : a;
+        if (other.tocCheckedAt > chosen.tocCheckedAt) {
+            chosen.newChapters = other.newChapters;
+            chosen.tocCheckedAt = other.tocCheckedAt;
         }
-        return a;
+        return chosen;
     }
 
     /** 同一本书的内存/磁盘版本取“状态时间”更新者：删除、阅读、入架都会推进该时间。 */
     private static Book newer(Book memory, Book disk) {
         long a = stateTime(memory);
         long b = stateTime(disk);
-        return a >= b ? memory : disk;
+        Book chosen = a >= b ? memory : disk;
+        // 追更标记不参与整体状态比较：以目录检查时间较新的一侧为准，
+        // 避免刚翻过页的旧快照把「更新 N 章」覆盖掉。
+        Book other = chosen == memory ? disk : memory;
+        if (other.tocCheckedAt > chosen.tocCheckedAt) {
+            chosen.newChapters = other.newChapters;
+            chosen.tocCheckedAt = other.tocCheckedAt;
+        }
+        return chosen;
     }
 
     private static long stateTime(Book book) {
         return Math.max(book.addedAt, Math.max(book.lastReadAt, book.progressAt));
+    }
+
+    /** 追更检查用的在线书快照，避免调用方直接遍历可变列表。 */
+    public synchronized List<Book> onlineBooks() {
+        List<Book> result = new ArrayList<>();
+        for (Book book : books) {
+            if (!book.deleted && "ONLINE".equals(book.sourceType)) {
+                result.add(book);
+            }
+        }
+        return result;
     }
 
     public synchronized Book find(String id) {
@@ -401,6 +435,64 @@ public class Library {
         }
         save();
         return book;
+    }
+
+    /**
+     * 合并刷新后的目录：已有章节保持不变，只追加新章节，返回新增数量。
+     * 有正文地址时按地址去重；书源不提供地址时退回按章节名去重。
+     */
+    public synchronized int appendToc(Book book, List<TocChapter> chapters, boolean persist) {
+        Book target = resolve(book);
+        Set<String> knownUrls = new HashSet<>();
+        for (String url : target.chapterUrls) {
+            if (url != null && !url.isEmpty()) {
+                knownUrls.add(url);
+            }
+        }
+        Set<String> knownTitles = new HashSet<>(target.chapterTitles);
+        int added = 0;
+        for (TocChapter chapter : chapters) {
+            if (chapter == null) {
+                continue;
+            }
+            String title = chapter.title == null ? "" : chapter.title;
+            if (title.isBlank()) {
+                continue;
+            }
+            String url = chapter.url == null ? "" : chapter.url;
+            boolean duplicated = url.isEmpty()
+                    ? knownTitles.contains(title) : knownUrls.contains(url);
+            if (duplicated) {
+                continue;
+            }
+            target.chapterTitles.add(title);
+            target.chapterUrls.add(url);
+            target.chapterLengths.add(0);
+            knownUrls.add(url);
+            knownTitles.add(title);
+            added++;
+        }
+        if (persist) {
+            save();
+        }
+        return added;
+    }
+
+    /** 记录一次目录检查结果：新增章节数写入书架标记（0 清除「有更新」）。 */
+    public synchronized void markUpdate(Book book, int added) {
+        Book target = resolve(book);
+        target.newChapters = Math.max(0, added);
+        target.tocCheckedAt = System.currentTimeMillis();
+    }
+
+    /** 清除本书正文缓存；在线书下次阅读时按需重新抓取。 */
+    public synchronized void clearChapterCache(Book book) {
+        Book target = resolve(book);
+        clearChapterFiles(target.id);
+        for (int i = 0; i < target.chapterLengths.size(); i++) {
+            target.chapterLengths.set(i, 0);
+        }
+        save();
     }
 
     private void clearChapterFiles(String bookId) {
