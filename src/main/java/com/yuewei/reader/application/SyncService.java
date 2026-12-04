@@ -39,10 +39,10 @@ import java.util.Set;
  */
 public class SyncService {
 
-    /** 同步结果：skipped 表示未配置或未启用。 */
-    public record Result(boolean skipped, int pushed, int applied, String message) {
+    /** 同步结果：applied 为进度更新数，merged 为书架条目合并数。 */
+    public record Result(boolean skipped, int pushed, int applied, int merged, String message) {
         public static Result skipped(String message) {
-            return new Result(true, 0, 0, message);
+            return new Result(true, 0, 0, 0, message);
         }
     }
 
@@ -102,7 +102,7 @@ public class SyncService {
             message.append("没有新的远端数据");
         }
         settings.saveSyncResult(message.toString());
-        return new Result(false, 0, applied, message.toString());
+        return new Result(false, 0, applied, merged, message.toString());
     }
 
     /** 设置页“立即同步”：同一把锁内先拉后推，避免与启动拉取/退出推送交错。 */
@@ -117,7 +117,7 @@ public class SyncService {
             String message = pulled.message() + "；" + pushed.message();
             settings.saveSyncResult(message);
             settings.saveSyncPending(false);
-            return new Result(false, pushed.pushed(), pulled.applied(), message);
+            return new Result(false, pushed.pushed(), pulled.applied(), pulled.merged(), message);
         } catch (IOException e) {
             settings.saveSyncResult("同步未完成：" + e.getMessage());
             throw e;
@@ -222,7 +222,7 @@ public class SyncService {
                 + (failed > 0 ? "（" + failed + " 本失败）" : "");
         settings.saveSyncResult(message);
         settings.saveSyncPending(false);
-        return new Result(false, pushed, 0, message);
+        return new Result(false, pushed, 0, 0, message);
     }
 
     /** 只看一本书的进度，切章或空闲同步时调用，避免整库遍历。返回是否真的写入远端。 */

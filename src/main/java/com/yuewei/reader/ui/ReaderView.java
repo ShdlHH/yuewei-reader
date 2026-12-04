@@ -5,6 +5,7 @@ import com.yuewei.reader.application.SettingsService;
 import com.yuewei.reader.domain.Book;
 import com.yuewei.reader.domain.Chapter;
 import com.yuewei.reader.domain.ContentState;
+import com.yuewei.reader.domain.ReadingProgress;
 import javafx.animation.Interpolator;
 import javafx.animation.KeyFrame;
 import javafx.animation.KeyValue;
@@ -111,6 +112,8 @@ public class ReaderView implements AppView {
     private int firstParagraphIndex = -1;
     /** 用户是否真的翻页/切章；只打开书或窗口重排不应刷新进度时间。 */
     private boolean progressDirty;
+    /** 当前界面所对应进度的时间；远端同步回来后据此判断是否需要跳转。 */
+    private String loadedProgressAt = "";
     private boolean fadeNextRender;
     private Timeline pageAnimation;
     /** 已预取到内存的章节正文（章序号 → 正文），切章时直接上屏，不再显示加载提示。 */
@@ -349,6 +352,9 @@ public class ReaderView implements AppView {
         saveTimer.stop();
         idleSyncTimer.stop();
         this.book = book;
+        ReadingProgress loaded = ctx.bookService.progress(book.id);
+        this.loadedProgressAt = loaded == null || loaded.updatedAt == null
+                ? "" : loaded.updatedAt;
         this.chapters = ctx.bookService.chapters(book.id);
         this.index = -1;
         this.currentChapter = null;
@@ -1041,6 +1047,38 @@ public class ReaderView implements AppView {
         saveIfDirty();
     }
 
+    /**
+     * 远端拉取后调用：其他设备的进度比当前界面更新时，跳到对应章节与位置。
+     * 有未落库的翻页时本轮不打断，交给下一轮拉取处理。
+     */
+    public void applyLatestProgressIfNewer() {
+        if (book == null || loading || chapters.isEmpty() || progressDirty) {
+            return;
+        }
+        ReadingProgress latest = ctx.bookService.progress(book.id);
+        if (latest == null || latest.updatedAt == null || latest.updatedAt.isBlank()) {
+            return;
+        }
+        if (!isLater(latest.updatedAt, loadedProgressAt)) {
+            return;
+        }
+        loadedProgressAt = latest.updatedAt;
+        open(book, latest.chapterIndex, latest.charOffset);
+    }
+
+    /** 比较两次进度时间；解析失败时退回字符串比较。 */
+    private static boolean isLater(String candidate, String baseline) {
+        if (baseline == null || baseline.isBlank()) {
+            return true;
+        }
+        try {
+            return java.time.LocalDateTime.parse(candidate)
+                    .isAfter(java.time.LocalDateTime.parse(baseline));
+        } catch (RuntimeException e) {
+            return candidate.compareTo(baseline) > 0;
+        }
+    }
+
     private void saveIfDirty() {
         if (progressDirty) {
             saveProgress();
@@ -1054,6 +1092,8 @@ public class ReaderView implements AppView {
         int percent = pages.size() <= 1 ? 0
                 : (int) Math.round(pageIndex * 10000.0 / (pages.size() - 1));
         ctx.bookService.saveProgress(book.id, index, percent);
+        ReadingProgress saved = ctx.bookService.progress(book.id);
+        loadedProgressAt = saved == null || saved.updatedAt == null ? "" : saved.updatedAt;
         progressDirty = false;
     }
 

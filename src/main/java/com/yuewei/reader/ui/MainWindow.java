@@ -55,6 +55,10 @@ public class MainWindow {
             new com.yuewei.reader.application.ProgressSyncGate();
     /** 正在上传（单本或整包）：抑制并发触发。 */
     private boolean autoSyncing;
+    /** 正在静默拉取远端进度。 */
+    private boolean pulling;
+    /** 上次静默拉取时间，窗口重新获得焦点时用于限流。 */
+    private long lastPullAtMs;
 
     public MainWindow(AppContext ctx, Stage stage) {
         this.ctx = ctx;
@@ -84,6 +88,7 @@ public class MainWindow {
         show("shelf");
         pullOnStartup();
         scheduleUpdateCheck();
+        scheduleRemotePull();
     }
 
     public Parent root() {
@@ -225,9 +230,14 @@ public class MainWindow {
             return;
         }
         boolean resume = ctx.settings.syncPending();
+        pulling = true;
+        lastPullAtMs = System.currentTimeMillis();
+
         Ui.async("sync-pull",
                 () -> resume ? ctx.syncService.syncNow() : ctx.syncService.pull(),
                 result -> {
+                    pulling = false;
+                    lastPullAtMs = System.currentTimeMillis();
                     if (!result.skipped()) {
                         refreshShelf();
                         settingsView.refreshSyncHint();
@@ -236,7 +246,72 @@ public class MainWindow {
                         status(result.message());
                     }
                 },
-                error -> status("同步拉取失败：" + ErrorKind.classify(error).message));
+                error -> {
+                    pulling = false;
+                    lastPullAtMs = System.currentTimeMillis();
+                    refreshSyncCard();
+                    status("同步拉取失败：" + ErrorKind.classify(error).message);
+                });
+    }
+
+    /**
+     * 保持远端最新：每 30 秒静默拉取一次，窗口重新获得焦点时也补拉一次。
+     * 阅读页打开时先落库当前页，避免旧进度被远端数据覆盖。
+     */
+    private void scheduleRemotePull() {
+        stage.focusedProperty().addListener((observable, wasFocused, focused) -> {
+            if (focused) {
+                pullRemoteQuietly(true);
+            }
+        });
+        javafx.animation.Timeline timer = new javafx.animation.Timeline(
+                new javafx.animation.KeyFrame(javafx.util.Duration.seconds(30),
+                        e -> pullRemoteQuietly(false)));
+        timer.setCycleCount(javafx.animation.Timeline.INDEFINITE);
+        timer.play();
+    }
+
+    /** 静默拉取：只有远端确实更新时才刷新书架并让阅读页跳转，失败不打扰用户。 */
+    private void pullRemoteQuietly(boolean focusTriggered) {
+        if (!ctx.syncService.configured() || autoSyncing || pulling) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!focusTriggered && now - lastPullAtMs < 15_000) {
+            return;
+        }
+        boolean reading = content.getChildren().size() == 1
+                && content.getChildren().get(0) == readerView.node();
+        pulling = true;
+        if (reading) {
+            // 先把当前页落库，避免远端旧进度把本地刚翻的页覆盖掉
+            readerView.saveNow();
+        }
+        Ui.async("sync-pull-quiet", () -> ctx.syncService.pull(),
+                result -> {
+                    pulling = false;
+                    lastPullAtMs = System.currentTimeMillis();
+                    refreshSyncCard();
+                    settingsView.refreshSyncHint();
+                    if (result.applied() > 0 || result.merged() > 0) {
+                        refreshShelf();
+                        if (reading) {
+                            readerView.applyLatestProgressIfNewer();
+                        }
+                        status(result.message());
+                    } else if (focusTriggered) {
+                        status(result.message());
+                    }
+                },
+                error -> {
+                    pulling = false;
+                    lastPullAtMs = System.currentTimeMillis();
+                    refreshSyncCard();
+                    settingsView.refreshSyncHint();
+                    if (focusTriggered) {
+                        status("同步拉取失败：" + ErrorKind.classify(error).message);
+                    }
+                });
     }
 
     /** 设置页“立即同步”：先拉远端进度，再把本地进度、书架与设置推上去。 */
@@ -316,6 +391,9 @@ public class MainWindow {
                     if (Boolean.TRUE.equals(written)) {
                         syncGate.markPushed(book.id, progress.chapterIndex, progress.charOffset,
                                 progress.updatedAt, System.currentTimeMillis());
+                        // 单本上传也会更新“上次同步”时间，侧栏需要立即回显
+                        refreshSyncCard();
+                        settingsView.refreshSyncHint();
                         if (idle) {
                             status("已自动同步《" + book.title + "》");
                         }
@@ -342,6 +420,7 @@ public class MainWindow {
         Ui.async("sync-push", () -> ctx.syncService.pushAll(),
                 result -> {
                     autoSyncing = false;
+                    refreshSyncCard();
                     status(result.message());
                 },
                 error -> {
