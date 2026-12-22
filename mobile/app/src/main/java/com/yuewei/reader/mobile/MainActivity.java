@@ -69,10 +69,25 @@ public class MainActivity extends Activity {
         library.reload();
         refreshShelf();
         updateSyncStatus();
-        autoSync(5_000);
+        pullOnResume();
         UpdateCheckService.runIfDue(this, (checked, updated) -> {
             library.reload();
             refreshShelf();
+        });
+    }
+
+    /** 打开应用即接上云端：上次同步被中断时补跑完整同步，否则只拉取远端进度与书架。 */
+    private void pullOnResume() {
+        if (settings.syncPending()) {
+            autoSync(0);
+            return;
+        }
+        SyncManager.pull(this, (message, ok) -> {
+            if (ok) {
+                library.reload();
+                refreshShelf();
+                updateSyncStatus();
+            }
         });
     }
 

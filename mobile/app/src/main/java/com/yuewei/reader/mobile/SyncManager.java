@@ -98,6 +98,55 @@ public final class SyncManager {
         }, "yuewei-sync").start();
     }
 
+    /** 打开应用时无条件拉取远端进度与书架：只读不推送、失败静默，不受自动同步开关约束。 */
+    public static void pull(Context context, Callback callback) {
+        AppSettings settings = new AppSettings(context);
+        if (!settings.syncEnabled() || settings.syncUrl().isEmpty()) {
+            if (callback != null) {
+                callback.finished(null, false);
+            }
+            return;
+        }
+        if (!RUNNING.compareAndSet(false, true)) {
+            // 已有同步在跑，本次交给后续事件触发，避免并发覆盖
+            return;
+        }
+        settings.saveSyncAttempt(System.currentTimeMillis());
+        new Thread(() -> {
+            String message = null;
+            boolean ok = false;
+            try {
+                Library library = new Library(context);
+                SourceStore sources = new SourceStore(context);
+                WebDav dav = new WebDav(settings.syncUrl(), settings.syncDir(),
+                        settings.syncAccount(), settings.syncPassword());
+                int applied = pullProgress(dav, library);
+                int merged = pullShelf(dav, library, sources);
+                StringBuilder sb = new StringBuilder();
+                if (applied > 0) {
+                    sb.append("拉取 ").append(applied).append(" 本进度");
+                }
+                if (merged > 0) {
+                    sb.append(sb.length() > 0 ? "；" : "").append("合并 ").append(merged).append(" 本书架");
+                }
+                message = sb.length() > 0 ? sb.toString() : "没有新的远端数据";
+                ok = true;
+                settings.saveSyncDone(message);
+                Log.i(TAG, "启动拉取：" + message);
+            } catch (Exception e) {
+                Log.w(TAG, "启动拉取失败", e);
+            }
+            String finalMessage = message;
+            boolean finalOk = ok;
+            MAIN.post(() -> {
+                RUNNING.set(false);
+                if (callback != null) {
+                    callback.finished(finalMessage, finalOk);
+                }
+            });
+        }, "yuewei-pull").start();
+    }
+
     /**
      * 自动同步：关闭开关、未配置或距上次同步尝试不足 minIntervalMs 时静默跳过。
      *
