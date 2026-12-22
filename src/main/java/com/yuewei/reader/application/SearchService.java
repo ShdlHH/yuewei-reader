@@ -41,6 +41,7 @@ public class SearchService {
         List<Future<?>> futures = new ArrayList<>();
         List<SearchResult> results = Collections.synchronizedList(new ArrayList<>());
         List<SearchOutcome.SourceProgress> progress = Collections.synchronizedList(new ArrayList<>());
+        List<String> failures = Collections.synchronizedList(new ArrayList<>());
 
         for (BookSource source : sources) {
             Callable<Void> task = () -> {
@@ -61,7 +62,7 @@ public class SearchService {
                 } catch (Exception e) {
                     String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                     progress.add(new SearchOutcome.SourceProgress(source.name, "失败", 0, msg));
-                    outcome.failures.add(source.name + "：" + msg);
+                    failures.add(source.name + "：" + msg);
                     listener.accept(new SearchOutcome.SourceProgress(source.name, "失败", 0, msg));
                 }
                 return null;
@@ -80,6 +81,7 @@ public class SearchService {
 
         outcome.results.addAll(results);
         outcome.progress.addAll(progress);
+        outcome.failures.addAll(failures);
         outcome.elapsedMs = System.currentTimeMillis() - start;
         return outcome;
     }

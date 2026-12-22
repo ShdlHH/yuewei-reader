@@ -273,6 +273,12 @@ public class MainWindow {
         timer.play();
     }
 
+    /** 当前是否正停在阅读页（返回书架或切到其它页后应为 false）。 */
+    private boolean isReaderOpen() {
+        return content.getChildren().size() == 1
+                && content.getChildren().get(0) == readerView.node();
+    }
+
     /** 静默拉取：只有远端确实更新时才刷新书架并让阅读页跳转，失败不打扰用户。 */
     private void pullRemoteQuietly(boolean focusTriggered) {
         if (!ctx.syncService.configured() || autoSyncing || pulling) {
@@ -282,8 +288,7 @@ public class MainWindow {
         if (!focusTriggered && now - lastPullAtMs < 15_000) {
             return;
         }
-        boolean reading = content.getChildren().size() == 1
-                && content.getChildren().get(0) == readerView.node();
+        boolean reading = isReaderOpen();
         pulling = true;
         if (reading) {
             // 先把当前页落库，避免远端旧进度把本地刚翻的页覆盖掉
@@ -297,7 +302,7 @@ public class MainWindow {
                     settingsView.refreshSyncHint();
                     if (result.applied() > 0 || result.merged() > 0) {
                         refreshShelf();
-                        if (reading) {
+                        if (isReaderOpen()) {
                             readerView.applyLatestProgressIfNewer();
                         }
                         status(result.message());

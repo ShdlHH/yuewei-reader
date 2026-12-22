@@ -17,7 +17,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -34,7 +34,7 @@ public class OnlineService {
                     + "Chrome/120.0 Mobile Safari/537.36";
 
     private final ObjectMapper mapper = new ObjectMapper();
-    private final Map<String, JsonNode> ruleCache = new HashMap<>();
+    private final Map<String, JsonNode> ruleCache = new ConcurrentHashMap<>();
     /** 最近一次搜索失败的书源，供「重试失败书源」复用。 */
     public final List<SourceStore.Source> failedSources = new ArrayList<>();
 

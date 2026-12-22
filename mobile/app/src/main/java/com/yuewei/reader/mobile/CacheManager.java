@@ -47,6 +47,23 @@ final class CacheManager {
                     deleted++;
                 }
             }
+            // 缓存删除后把各在线书章节字数归零，避免后续同步用旧字数把进度写到错误位点
+            boolean touched = false;
+            for (Library.Book book : library.books) {
+                if (!"ONLINE".equals(book.sourceType)) {
+                    continue;
+                }
+                for (int i = 0; i < book.chapterLengths.size(); i++) {
+                    Integer length = book.chapterLengths.get(i);
+                    if (length != null && length != 0) {
+                        book.chapterLengths.set(i, 0);
+                        touched = true;
+                    }
+                }
+            }
+            if (touched) {
+                library.save();
+            }
             return deleted;
         }
     }
